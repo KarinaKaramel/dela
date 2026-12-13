@@ -404,6 +404,38 @@ body.dragging,body.dragging *{cursor:grabbing!important}
 .hchip.done>span:last-child{text-decoration:line-through}
 .hcard{touch-action:pan-y}
 @media (min-width:900px){.hchips{padding:2px 32px 8px}}
+
+/* habit practice */
+.htabs{margin:0 0 12px}
+.htabs button{flex:1;justify-content:center}
+.psug{background:color-mix(in srgb,var(--c) 12%,var(--surface));border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.psug b{font-size:17px}
+.pbtn{background:var(--c)!important;color:#fff;font-weight:600}
+.pdone{background:color-mix(in srgb,var(--ok) 14%,transparent);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px}
+.ptext{font-size:14.5px;line-height:1.5;color:var(--text2)}
+.ptext a,.psteps a,.pvar a,.journal a{color:var(--accent)}
+.psteps{margin:4px 0 0;padding-left:22px;font-size:14.5px;line-height:1.6}
+.pvars{display:flex;flex-direction:column;gap:8px}
+.pvar{display:flex;gap:10px;align-items:center;background:var(--surface2);border-radius:12px;padding:10px 12px}
+.pv-b{flex:1;min-width:0}
+.pv-b .hint{margin-top:2px}
+.pv-a{display:flex;gap:6px}
+.pv-a .circle{width:38px;height:38px;font-size:15px}
+.plink{display:inline-block;margin-top:4px;font-size:13px}
+.plinks{display:flex;flex-wrap:wrap;gap:6px}
+.plinks a{text-decoration:none}
+.hplay{width:34px;height:34px;border-radius:50%;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c);font-size:13px;flex:none;display:grid;place-items:center}
+.moods{display:flex;justify-content:space-between;margin-top:8px}
+.moods button{font-size:30px;width:52px;height:52px;border-radius:14px;background:var(--surface2);transition:transform .15s}
+.moods button.on{background:var(--accent-soft);outline:2px solid var(--accent);transform:scale(1.08)}
+.journal{display:flex;flex-direction:column}
+.jrow{display:flex;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.jd{width:62px;flex:none;color:var(--text3);font-size:13px}
+.jb{flex:1;min-width:0}
+.vedit{display:flex;flex-direction:column;gap:10px}
+.vrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--surface2);padding:8px;border-radius:12px}
+.vrow input,.vrow textarea{background:var(--surface)}
+.vrow input[data-vf=name]{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -1702,6 +1734,7 @@ function habCard(x, D) {
   if (x.freq.type === 'week') sub.push(`${hWeekDone(x, D)}/${x.freq.n} за неделю`);
   if (x.type === 'avoid') sub.push(slip ? 'сорвалась — начнём заново' : `${s} ${plural(s, 'день', 'дня', 'дней')} без`);
   else if (s) sub.push(`🔥 ${s} ${streakWord(x, s)}`);
+  if (hc(x).variants.length) { const e = x.entries[D], dv = e?.v && x.variants.find(q => q.id === e.v), sg = suggestVariant(x); if (dv) sub.unshift('✓ ' + esc(dv.name)); else if (!done && sg) sub.unshift('✨ ' + esc(sg.name)); }
   if (skip) sub.push('пропуск ⏭');
   if (hPaused(x, D)) sub.push(`⏸ пауза до ${fmtDate(x.pausedUntil).replace(/^./, c => c.toLowerCase())}`);
   if (x.reminders.length) sub.push(`⏰ ${x.reminders.join(', ')}`);
@@ -1714,7 +1747,7 @@ function habCard(x, D) {
   return `<div class="hcard ${done && x.type !== 'avoid' ? 'is-done' : ''} ${skip ? 'is-skip' : ''}" style="--c:${x.color}" data-hid="${x.id}">
     <div class="hico" data-act="hOpen" data-id="${x.id}">${ringSvg(p, 48, x.color, 4)}<span>${x.emoji}</span></div>
     <div class="hb" data-act="hOpen" data-id="${x.id}"><div class="hn">${esc(x.name)}</div><div class="hs">${sub.join(' · ')}</div></div>
-    ${x.type === 'count' && hCount(x, D) > 0 && !done ? `<button class="hmin" data-act="hMinus" data-id="${x.id}">−</button>` : ''}${btn}</div>`;
+    ${canSession(x) && !done && !skip ? `<button class="hplay" data-act="hPlay" data-id="${x.id}" title="Начать сессию">▶</button>` : ''}${x.type === 'count' && hCount(x, D) > 0 && !done ? `<button class="hmin" data-act="hMinus" data-id="${x.id}">−</button>` : ''}${btn}</div>`;
 }
 
 /* ---------- отметки ---------- */
@@ -1740,11 +1773,13 @@ const HABIT_ACT = {
   hTap: a => {
     const x = S.habits.find(h => h.id === a.dataset.id), D = ui.hDay || today(); hNorm(x);
     const was = hDone(x, D);
+    if (!a.quick && !was && x.type === 'check' && hc(x).variants.length) { openVariantPick(x); return; }
     if (x.type === 'count') { if (was) hSet(x, D, undefined); else hSet(x, D, Math.min(x.target, hCount(x, D) + 1)); }
     else hSet(x, D, was ? undefined : true);
     render(); if (!was && hDone(x, D)) hCelebrate(x);
   },
-  hQuick: a => { const keep = ui.hDay; ui.hDay = null; HABIT_ACT.hTap(a); ui.hDay = keep; },
+  hQuick: a => { const keep = ui.hDay; ui.hDay = null; HABIT_ACT.hTap({ dataset: a.dataset, quick: true }); ui.hDay = keep; },
+  hPlay: a => { const x = S.habits.find(h => h.id === a.dataset.id); const v = suggestVariant(x); openSession(x, v && v.id); },
   hMinus: a => { const x = S.habits.find(h => h.id === a.dataset.id), D = ui.hDay || today(); hSet(x, D, Math.max(0, hCount(x, D) - 1)); render(); },
   hSlip: a => { const x = S.habits.find(h => h.id === a.dataset.id), D = ui.hDay || today(); const was = x.log[D] === 'slip'; hSet(x, D, was ? undefined : 'slip'); render(); if (!was) toast('Ничего страшного — серия начнётся заново 💛', true); },
   hOpen: a => openHabitView(a.dataset.id),
@@ -1763,7 +1798,7 @@ const HABIT_ACT = {
   heSave: () => {
     const d = ui.sheet.draft; d.name = d.name.trim(); if (!d.name) return $('#hname').focus();
     d.reminders = [...new Set(d.reminders.filter(Boolean))].sort();
-    if (ui.sheet.id) { const x = S.habits.find(h => h.id === ui.sheet.id); const { log, notes, ...rest } = d; Object.assign(x, rest); }
+    if (ui.sheet.id) { const x = S.habits.find(h => h.id === ui.sheet.id); const { log, notes, entries, ...rest } = d; Object.assign(x, rest); }
     else S.habits.push({ ...d, id: uid(), log: {}, notes: {}, createdAt: today(), order: S.habits.length });
     const wasId = ui.sheet.id; save(); closeSheet(); toast(wasId ? 'Сохранено' : 'Привычка добавлена 🌱');
   },
@@ -1807,19 +1842,20 @@ function drawHabitView() {
   // недели: 8 последних
   const weeks = [...Array(8)].map((_, i) => addD(weekStart(T), -7 * (7 - i)));
   const wv = weeks.map(ws => hWeekDone(x, ws)), wmax = Math.max(x.freq.type === 'week' ? x.freq.n : x.freq.days.length, ...wv, 1);
-  const s = hStreak(x);
+  const s = hStreak(x), tab = ui.sheet.tab || (hasPractice(x) ? 'practice' : 'stats');
   box.innerHTML = `<h2><span style="font-size:26px">${x.emoji}</span> ${esc(x.name)} ${sheetX}</h2>
     <div class="hint" style="margin:-8px 0 12px">${x.type === 'count' ? `Цель: ${x.target}${unitStr(x)} · ` : x.type === 'avoid' ? 'Отказ от привычки · ' : ''}${freqText(x)}${x.reminders.length ? ' · ⏰ ' + x.reminders.join(', ') : ''}</div>
+    <div class="seg htabs">${[['practice', '📖 Практика'], ['stats', '📊 Статистика'], ['log', '📝 Журнал']].map(([k, n]) => `<button class="${tab === k ? 'on' : ''}" data-act="hvTab" data-t="${k}">${n}</button>`).join('')}</div>
+    ${tab === 'practice' ? practiceHtml(x, D) : tab === 'log' ? `<div style="margin:4px 0 12px"><div class="hint" style="margin-bottom:4px">📝 Заметка за ${D === T ? 'сегодня' : fmtDate(D)}</div><textarea id="hnote" placeholder="Как прошло? Что помогло или помешало?" style="min-height:60px">${esc(x.notes[D] || '')}</textarea></div>${journalHtml(x)}` : `
     <div class="grid2"><div class="stat"><b>🔥 ${s}</b><span>${x.type === 'avoid' ? 'дней без срыва' : 'текущая серия, ' + streakWord(x, s)}</span></div><div class="stat"><b>🏆 ${hBest(x)}</b><span>лучшая серия</span></div>
     <div class="stat"><b>${hRate(x, 30)}%</b><span>выполнено за 30 дней</span></div><div class="stat"><b>${hTotal(x)}</b><span>всего отметок</span></div></div>
     <div class="calhead" style="margin-top:14px"><b>${MONFULL[m0.getMonth()]} ${m0.getFullYear()}</b><button class="ib" data-act="hvMonth" data-n="-1">${I('left')}</button><button class="ib" data-act="hvMonth" data-n="1">${I('right')}</button></div>
     <div class="hcal" style="--c:${x.color}">${cal}</div>
     <p class="hint" style="margin:6px 0 0">Нажми на день, чтобы отметить задним числом: ✓ → пропуск ⏭ → пусто${x.type === 'avoid' ? ' (для отказа: срыв ✕ → пропуск → пусто)' : ''}.</p>
-    <div class="panel" style="box-shadow:none;background:var(--surface2)"><h3>По неделям</h3><div class="bars" style="height:90px">${wv.map((v, i) => `<div><em>${v || ''}</em><i class="${v ? '' : 'z'}" style="height:${v / wmax * 100}%;background:${x.color}"></i><small>${pd(weeks[i]).getDate()}.${pad(pd(weeks[i]).getMonth() + 1)}</small></div>`).join('')}</div></div>
-    <div style="margin-top:12px"><div class="hint" style="margin-bottom:4px">📝 Заметка за ${D === T ? 'сегодня' : fmtDate(D)}</div><textarea id="hnote" placeholder="Как прошло? Что помогло или помешало?" style="min-height:60px">${esc(x.notes[D] || '')}</textarea></div>
+    <div class="panel" style="box-shadow:none;background:var(--surface2)"><h3>По неделям</h3><div class="bars" style="height:90px">${wv.map((v, i) => `<div><em>${v || ''}</em><i class="${v ? '' : 'z'}" style="height:${v / wmax * 100}%;background:${x.color}"></i><small>${pd(weeks[i]).getDate()}.${pad(pd(weeks[i]).getMonth() + 1)}</small></div>`).join('')}</div></div>`}
     <div class="actions"><button data-act="hvSkip">⏭ ${hSkip(x, D) ? 'Отменить пропуск' : 'Пропустить ' + (D === T ? 'сегодня' : 'этот день')}</button><button data-act="hvPause">⏸ ${x.pausedUntil && x.pausedUntil >= T ? 'Снять паузу' : 'Пауза'}</button><button data-act="hvEdit">${I('edit')}Изменить</button><button data-act="hvArchive">🗄 ${x.archived ? 'Вернуть из архива' : 'В архив'}</button></div>`;
-  $('#hnote').addEventListener('input', e => { const v = e.target.value.trim(); if (v) x.notes[D] = e.target.value; else delete x.notes[D]; save(); });
-  $('#hnote').addEventListener('change', () => render());
+  $('#hnote')?.addEventListener('input', e => { const v = e.target.value.trim(); if (v) x.notes[D] = e.target.value; else delete x.notes[D]; save(); });
+  $('#hnote')?.addEventListener('change', () => render());
 }
 
 /* ---------- создание / правка ---------- */
@@ -1839,6 +1875,7 @@ function openHabitEdit(id, tpl) {
         <div class="seg" style="margin-top:8px">${[['Каждый день', [0, 1, 2, 3, 4, 5, 6]], ['Будни', [0, 1, 2, 3, 4]], ['Выходные', [5, 6]]].map(([n, v]) => `<button data-act="heDays" data-v='${JSON.stringify(v)}'>${n}</button>`).join('')}</div>`
       : `<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="circle" data-act="heN" data-v="-1">−</button><b style="font-size:20px">${d.freq.n} ${plural(d.freq.n, 'раз', 'раза', 'раз')} в неделю</b><button class="circle" data-act="heN" data-v="1">+</button></div>`}
       <div class="hint hl">Время дня</div><div class="seg">${PARTS.map(([k, n]) => `<button class="${d.part === k ? 'on' : ''}" data-act="heSet" data-k="part" data-v="${k}">${n}</button>`).join('')}</div>
+      ${d.type !== 'avoid' ? contentEditorHtml(d) : ''}
       <div class="hint hl">⏰ Напоминания</div><div class="hrems">${d.reminders.map((t, i) => `<span class="chip on"><input type="time" value="${t}" data-rem="${i}" style="background:transparent;border:0;padding:0;width:auto;color:inherit"><button data-act="heRemDel" data-i="${i}" aria-label="Убрать">${I('x')}</button></span>`).join('')}<button class="chip" data-act="heRemAdd">${I('plus')} Добавить время</button></div>
       <div class="hint hl">Иконка</div><div class="emojis">${emojiInput(d.emoji, H_EMOJI, 'habit')}${H_EMOJI.map(e => `<button class="${d.emoji === e ? 'on' : ''}" data-act="heSet" data-k="emoji" data-v="${e}">${e}</button>`).join('')}</div>
       <div class="hint hl">Цвет</div><div class="swatches">${COLORS.map(c => `<button class="${d.color === c ? 'on' : ''}" style="--c:${c}" data-act="heSet" data-k="color" data-v="${c}"></button>`).join('')}</div>
@@ -1968,6 +2005,188 @@ function pushSettingsHtml() {
 const PUSH_ACT = { pushOn: () => pushEnable(), pushOff: () => pushDisable(), pushTest: () => pushTest() };
 document.addEventListener('visibilitychange', () => { if (document.hidden && pushPending) pushSync(false, true); else if (!document.hidden) pushSoon(); });
 
+/* ================= «Умные» привычки: содержание, варианты, сессии, журнал ================= */
+// x.content = { text, steps: [..], links: [{t, url}] }, x.mins — длительность по умолчанию
+// x.variants = [{ id, name, mins, text, url }], x.entries = { date: { v, mins, mood, note } }
+const MOODS = ['😣', '😕', '😐', '🙂', '😍'];
+const hc = x => { x.content = x.content || { text: '', steps: [], links: [] }; x.content.steps = x.content.steps || []; x.content.links = x.content.links || []; x.variants = x.variants || []; x.entries = x.entries || {}; return x; };
+const hasPractice = x => { hc(x); return !!(x.content.text || x.content.steps.length || x.content.links.length || x.variants.length || x.mins); };
+const canSession = x => hc(x).variants.length > 0 || !!x.mins;
+const linkify = s => esc(s).replace(/(https?:\/\/[^\s<]+)/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}${u.length > 48 ? '…' : ''}</a>`).replace(/\n/g, '<br>');
+function lastUsed(x, vid) { let last = ''; for (const [d, e] of Object.entries(hc(x).entries)) if (e.v === vid && d > last) last = d; return last; }
+function suggestVariant(x) {
+  hc(x); if (!x.variants.length) return null;
+  return [...x.variants].map((v, i) => ({ v, i, l: lastUsed(x, v.id) })).sort((a, b) => a.l.localeCompare(b.l) || a.i - b.i)[0].v;
+}
+function variantStats(x) {
+  const c = {}; let moodSum = 0, moodN = 0, mins = 0;
+  for (const e of Object.values(hc(x).entries)) { if (e.v) c[e.v] = (c[e.v] || 0) + 1; if (e.mood) { moodSum += e.mood; moodN++; } if (e.mins) mins += e.mins; }
+  return { c, mood: moodN ? moodSum / moodN : 0, mins };
+}
+function logPractice(x, D, entry) {
+  hc(x); snap();
+  const was = hDone(x, D);
+  x.entries[D] = { ...(x.entries[D] || {}), ...entry };
+  if (x.type === 'count') {
+    const add = /мин/i.test(x.unit || '') && entry.mins ? entry.mins : 1;
+    x.log[D] = Math.min(x.target, hCount(x, D) + add);
+  } else if (x.type !== 'avoid') x.log[D] = true;
+  if (entry.note) x.notes[D] = entry.note;
+  buzz(); save(); render();
+  if (!was && hDone(x, D)) hCelebrate(x);
+}
+
+/* ---------- вкладка «Практика» в карточке привычки ---------- */
+function practiceHtml(x, D) {
+  hc(x);
+  if (!hasPractice(x)) return `<div class="empty" style="padding:20px 10px"><div class="big">📖</div><b>Добавь содержание практики</b>Описание, шаги, ссылки на видео или аудио и варианты — например, какие медитации ты делаешь.<br><br><button class="btn sm" data-act="hvEdit">Заполнить</button></div>`;
+  const sug = suggestVariant(x), st = variantStats(x), done = x.entries[D];
+  let h = '';
+  if (done && done.v) { const v = x.variants.find(v => v.id === done.v); if (v) h += `<div class="pdone">✅ ${D === today() ? 'Сегодня' : fmtDate(D)}: <b>${esc(v.name)}</b>${done.mins ? ` · ${done.mins} мин` : ''}${done.mood ? ' · ' + MOODS[done.mood - 1] : ''}</div>`; }
+  if (sug && !done) h += `<div class="psug" style="--c:${x.color}"><div class="hint">✨ Сегодня предлагаю</div><b>${esc(sug.name)}</b>${sug.mins ? `<span class="hint"> · ${sug.mins} мин</span>` : ''}<div class="actions" style="margin-top:8px"><button class="pbtn" data-act="pStart" data-v="${sug.id}">▶ Начать</button><button data-act="pDone" data-v="${sug.id}">✓ Уже сделала</button></div></div>`;
+  else if (!x.variants.length && x.mins && !hDone(x, D)) h += `<div class="psug" style="--c:${x.color}"><b>${x.mins} мин</b><div class="actions" style="margin-top:8px"><button class="pbtn" data-act="pStart">▶ Начать сессию</button></div></div>`;
+  if (x.content.text) h += `<div class="ptext">${linkify(x.content.text)}</div>`;
+  if (x.content.steps.length) h += `<div class="hint hl">Шаги</div><ol class="psteps">${x.content.steps.map(s => `<li>${linkify(s)}</li>`).join('')}</ol>`;
+  if (x.variants.length) h += `<div class="hint hl">Варианты</div><div class="pvars">${x.variants.map(v => `<div class="pvar"><div class="pv-b"><b>${esc(v.name)}</b>${v.mins ? `<span class="hint"> · ${v.mins} мин</span>` : ''}${st.c[v.id] ? `<span class="hint"> · ×${st.c[v.id]}</span>` : ''}${v.text ? `<div class="hint">${linkify(v.text)}</div>` : ''}${v.url ? `<a class="plink" href="${esc(v.url)}" target="_blank" rel="noopener">🔗 Открыть</a>` : ''}</div><div class="pv-a"><button class="circle" data-act="pStart" data-v="${v.id}" title="Начать с таймером">▶</button><button class="circle" data-act="pDone" data-v="${v.id}" title="Отметить">✓</button></div></div>`).join('')}</div>`;
+  if (x.content.links.length) h += `<div class="hint hl">Материалы</div><div class="plinks">${x.content.links.map(l => `<a class="chip" href="${esc(l.url)}" target="_blank" rel="noopener">🔗 ${esc(l.t || l.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 30))}</a>`).join('')}</div>`;
+  if (Object.keys(st.c).length || st.mood) {
+    const fav = Object.entries(st.c).sort((a, b) => b[1] - a[1])[0], fv = fav && x.variants.find(v => v.id === fav[0]);
+    h += `<p class="hint" style="margin-top:12px">${fv ? `💜 Чаще всего: ${esc(fv.name)} (×${fav[1]}). ` : ''}${st.mins ? `⏱ Всего: ${st.mins >= 60 ? Math.floor(st.mins / 60) + ' ч ' : ''}${st.mins % 60} мин. ` : ''}${st.mood ? `Среднее настроение после: ${MOODS[Math.round(st.mood) - 1]}` : ''}</p>`;
+  }
+  return h;
+}
+/* ---------- вкладка «Журнал» ---------- */
+function journalHtml(x) {
+  hc(x); const T = today(), rows = [];
+  for (let i = 0; i < 90; i++) {
+    const d = addD(T, -i); if (d < (x.createdAt || d) && !x.log[d]) break;
+    const e = x.entries[d], note = (e && e.note) || x.notes[d], v = x.log[d];
+    if (!e && !note && v === undefined) continue;
+    const vr = e?.v && x.variants.find(q => q.id === e.v);
+    const state = v === 'skip' ? '⏭ пропуск' : v === 'slip' ? '✕ срыв' : hDone(x, d) ? '✅' : x.type === 'count' ? `${hCount(x, d)}/${x.target}` : '';
+    rows.push(`<div class="jrow"><div class="jd">${fmtDate(d)}</div><div class="jb">${state} ${vr ? `<b>${esc(vr.name)}</b>` : ''}${e?.mins ? ` · ${e.mins} мин` : ''}${e?.mood ? ' ' + MOODS[e.mood - 1] : ''}${note ? `<div class="hint">${linkify(note)}</div>` : ''}</div></div>`);
+  }
+  return rows.length ? `<div class="journal">${rows.join('')}</div>` : `<div class="empty" style="padding:24px">Записей пока нет. После практики можно оценить настроение и записать мысли — они появятся здесь.</div>`;
+}
+
+/* ---------- выбор варианта при отметке ---------- */
+function openVariantPick(x) {
+  ui.sheet = { type: 'vpick', id: x.id };
+  const sug = suggestVariant(x);
+  openSheet(`<h2>${x.emoji} ${esc(x.name)} ${sheetX}</h2><div class="hint" style="margin:-6px 0 10px">Что сегодня?</div>
+    <div class="pvars">${[sug, ...x.variants.filter(v => v !== sug)].map(v => `<div class="pvar"><div class="pv-b"><b>${esc(v.name)}</b>${v === sug ? ' <span class="chip on" style="padding:1px 7px;font-size:11px">✨ предлагаю</span>' : ''}${v.mins ? `<span class="hint"> · ${v.mins} мин</span>` : ''}</div><div class="pv-a"><button class="circle" data-act="pStart" data-v="${v.id}">▶</button><button class="circle" data-act="pDone" data-v="${v.id}">✓</button></div></div>`).join('')}</div>
+    <button class="btn ghost" style="width:100%;margin-top:10px" data-act="pDone" data-v="">Просто отметить</button>`);
+}
+
+/* ---------- сессия с таймером ---------- */
+let pT;
+function openSession(x, vid) {
+  hc(x); const v = x.variants.find(q => q.id === vid) || null;
+  const mins = (v && v.mins) || x.mins || 10;
+  ui.sheet = { type: 'session', id: x.id, v: v && v.id, mins, endAt: null, left: mins * 60, phase: 'ready', D: ui.hDay || today() };
+  openSheet('<div id="ps"></div>'); drawSession();
+}
+function sessLeft() { const s = ui.sheet; return s.endAt ? Math.max(0, (s.endAt - Date.now()) / 1000) : s.left; }
+function drawSession() {
+  const s = ui.sheet, box = $('#ps'); if (!box || s?.type !== 'session') return;
+  const x = S.habits.find(h => h.id === s.id), v = x.variants.find(q => q.id === s.v), left = sessLeft(), full = s.mins * 60;
+  const steps = v?.text ? v.text.split(/\n+/).filter(Boolean) : x.content.steps;
+  if (s.phase === 'end') {
+    box.innerHTML = `<h2>${x.emoji} Готово! ${sheetX}</h2><div class="hint" style="margin:-6px 0 12px">${esc(v ? v.name : x.name)} · ${s.spent} мин</div>
+      <div class="hint">Как ты себя чувствуешь?</div><div class="moods">${MOODS.map((m, i) => `<button class="${s.mood === i + 1 ? 'on' : ''}" data-act="pMood" data-n="${i + 1}">${m}</button>`).join('')}</div>
+      <textarea id="pnote" placeholder="Мысли после практики (необязательно)" style="margin-top:10px;min-height:70px">${esc(s.note || '')}</textarea>
+      <button class="btn" style="width:100%;margin-top:12px" data-act="pSave">Сохранить и отметить ✓</button>`;
+    $('#pnote').addEventListener('input', e => s.note = e.target.value);
+    return;
+  }
+  const C = 2 * Math.PI * 120;
+  box.innerHTML = `<h2>${x.emoji} ${esc(v ? v.name : x.name)} ${sheetX}</h2>
+    <div class="dial" style="width:min(64vw,250px);margin:6px auto 10px;--accent:${x.color}"><svg viewBox="0 0 260 260"><circle class="bg" cx="130" cy="130" r="120"/><circle id="pring" class="fg" cx="130" cy="130" r="120" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - left / full)}"/></svg><div class="tm"><span id="ptime">${mmss(left)}</span><small>${s.phase === 'run' ? 'дыши спокойно' : s.phase === 'pause' ? 'пауза' : 'готова?'}</small></div></div>
+    ${s.phase === 'ready' ? `<div style="display:flex;justify-content:center;gap:10px;align-items:center;margin-bottom:10px"><button class="circle" data-act="pMins" data-n="-1">−</button><b>${s.mins} мин</b><button class="circle" data-act="pMins" data-n="1">+</button></div>` : ''}
+    <div style="display:flex;justify-content:center;gap:10px"><button class="btn" style="background:${x.color}" data-act="pRun">${s.phase === 'run' ? 'Пауза' : s.phase === 'pause' ? 'Продолжить' : '▶ Начать'}</button>${s.phase !== 'ready' ? `<button class="btn ghost" data-act="pFinish">Завершить</button>` : ''}</div>
+    ${v?.url ? `<div style="text-align:center;margin-top:12px"><a class="chip" href="${esc(v.url)}" target="_blank" rel="noopener">🔗 Открыть аудио/видео</a></div>` : ''}
+    ${steps.length ? `<ol class="psteps" style="margin-top:14px">${steps.map(t => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
+    ${x.content.text && !v?.text ? `<div class="ptext" style="margin-top:8px">${linkify(x.content.text)}</div>` : ''}`;
+}
+function sessTick() {
+  const s = ui.sheet; if (s?.type !== 'session' || s.phase !== 'run') return;
+  const left = sessLeft();
+  const t = $('#ptime'); if (t) { t.textContent = mmss(left); const C = 2 * Math.PI * 120; $('#pring').style.strokeDashoffset = C * (1 - left / (s.mins * 60)); }
+  if (left <= 0) { sessEnd(); chime(); try { navigator.vibrate?.([200, 100, 200]); } catch (e) { } }
+}
+function sessEnd() { const s = ui.sheet; const spent = Math.max(1, Math.round((s.mins * 60 - sessLeft()) / 60)); s.phase = 'end'; s.spent = spent; s.endAt = null; clearInterval(pT); drawSession(); }
+
+const PRACTICE_ACT = {
+  hvTab: a => { ui.sheet.tab = a.dataset.t; drawHabitView(); },
+  pStart: a => { const x = S.habits.find(h => h.id === ui.sheet.id); openSession(x, a.dataset.v); },
+  pDone: a => { const x = S.habits.find(h => h.id === ui.sheet.id), D = ui.hDay || today(), v = x.variants.find(q => q.id === a.dataset.v); const wasPick = ui.sheet.type === 'vpick'; logPractice(x, D, v ? { v: v.id, mins: v.mins || undefined } : {}); if (wasPick) closeSheet(); else drawHabitView(); toast(v ? `✓ ${v.name}` : 'Отмечено ✓'); },
+  pMins: a => { const s = ui.sheet; s.mins = Math.max(1, Math.min(180, s.mins + +a.dataset.n)); s.left = s.mins * 60; drawSession(); },
+  pRun: () => {
+    const s = ui.sheet; unlockAudio();
+    if (s.phase === 'run') { s.left = sessLeft(); s.endAt = null; s.phase = 'pause'; clearInterval(pT); }
+    else { s.endAt = Date.now() + s.left * 1000; s.phase = 'run'; clearInterval(pT); pT = setInterval(sessTick, 500); }
+    drawSession();
+  },
+  pFinish: () => sessEnd(),
+  pMood: a => { ui.sheet.mood = +a.dataset.n; drawSession(); },
+  pSave: () => { const s = ui.sheet, x = S.habits.find(h => h.id === s.id); logPractice(x, s.D, { v: s.v || undefined, mins: s.spent, mood: s.mood || undefined, note: (s.note || '').trim() || undefined }); closeSheet(); toast('Практика сохранена 🌿'); },
+  // редактор содержания
+  ceVarAdd: () => { const d = ui.sheet.draft; hc(d).variants.push({ id: uid(), name: '', mins: d.mins || 10, text: '', url: '' }); ui.sheet.draw(); setTimeout(() => { const ins = $$('[data-vf="name"]'); ins[ins.length - 1]?.focus(); }, 50); },
+  ceVarDel: a => { const d = ui.sheet.draft; d.variants = d.variants.filter(v => v.id !== a.dataset.v); ui.sheet.draw(); },
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ui.sheet?.type === 'session' && ui.sheet.phase === 'run') sessTick(); });
+
+/* ---------- редактор содержания (внутри правки привычки) ---------- */
+function contentEditorHtml(d) {
+  hc(d);
+  return `<div class="hint hl">📖 Содержание практики</div>
+    <textarea data-cf="text" placeholder="Описание: что это за практика, зачем, где и как. Можно вставлять ссылки." style="min-height:64px">${esc(d.content.text)}</textarea>
+    <textarea data-cf="steps" placeholder="Шаги — по одному в строке, например:&#10;Сесть удобно, закрыть глаза&#10;3 глубоких вдоха&#10;Внимание на дыхании" style="min-height:64px;margin-top:8px">${esc(d.content.steps.join('\n'))}</textarea>
+    <textarea data-cf="links" placeholder="Материалы — по одному в строке: название и ссылка&#10;Медитация от Headspace https://youtube.com/…" style="min-height:48px;margin-top:8px">${esc(d.content.links.map(l => (l.t ? l.t + ' ' : '') + l.url).join('\n'))}</textarea>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="hint">⏱ Длительность по умолчанию</span><input type="number" min="0" max="180" data-cf="mins" value="${d.mins || ''}" placeholder="—" style="width:80px"><span class="hint">мин</span></div>
+    <div class="hint hl">Варианты <span style="font-weight:400">— например, разные медитации. При отметке можно выбрать, какой сделала, а приложение будет предлагать их по очереди</span></div>
+    <div class="vedit">${d.variants.map(v => `<div class="vrow" data-vid="${v.id}"><input data-vf="name" value="${esc(v.name)}" placeholder="Название, напр. Дыхание 4-7-8"><input data-vf="mins" type="number" min="1" max="180" value="${v.mins || ''}" placeholder="мин" style="width:64px;flex:none"><button class="circle" data-act="ceVarDel" data-v="${v.id}" style="width:36px;height:36px;flex:none">${I('x')}</button>
+      <textarea data-vf="text" placeholder="Как делать (шаги — с новой строки)" style="min-height:44px;width:100%">${esc(v.text || '')}</textarea><input data-vf="url" value="${esc(v.url || '')}" placeholder="Ссылка на аудио/видео (необязательно)" style="width:100%"></div>`).join('')}
+    <button class="chip" data-act="ceVarAdd">${I('plus')} Добавить вариант</button></div>`;
+}
+document.addEventListener('input', e => {
+  const d = ui.sheet?.draft; if (!d || ui.sheet.type !== 'habit') return;
+  const cf = e.target.dataset?.cf, vf = e.target.dataset?.vf;
+  if (cf) {
+    hc(d);
+    if (cf === 'text') d.content.text = e.target.value;
+    else if (cf === 'steps') d.content.steps = e.target.value.split('\n').map(s => s.trim()).filter(Boolean);
+    else if (cf === 'links') d.content.links = e.target.value.split('\n').map(s => s.trim()).filter(Boolean).map(s => { const m = s.match(/(https?:\/\/\S+)/); return m ? { t: s.replace(m[1], '').trim().replace(/[—–-]\s*$/, '').trim(), url: m[1] } : null; }).filter(Boolean);
+    else if (cf === 'mins') d.mins = Math.max(0, Math.min(180, parseInt(e.target.value) || 0)) || undefined;
+  } else if (vf) {
+    const v = hc(d).variants.find(q => q.id === e.target.closest('[data-vid]').dataset.vid); if (!v) return;
+    v[vf] = vf === 'mins' ? (parseInt(e.target.value) || undefined) : e.target.value;
+  }
+});
+
+/* ---------- шаблоны с содержанием ---------- */
+Object.assign(H_TEMPLATES.find(t => t.name === 'Медитация'), {
+  mins: 10,
+  content: { text: 'Тихое место, удобная поза, телефон — в «Не беспокоить». Цель не «очистить голову», а мягко возвращать внимание.', steps: [], links: [] },
+  variants: [
+    { id: 'v1', name: 'Дыхание 4-7-8', mins: 5, text: 'Вдох носом на 4 счёта\nЗадержка на 7\nВыдох ртом на 8\nПовторить 4–8 циклов', url: '' },
+    { id: 'v2', name: 'Сканирование тела', mins: 10, text: 'Лёжа или сидя, закрой глаза\nМедленно веди внимание от макушки к стопам\nЗамечай ощущения, не оценивая', url: '' },
+    { id: 'v3', name: 'Осознанное дыхание', mins: 10, text: 'Следи за дыханием у ноздрей или в животе\nОтвлеклась — заметь и мягко вернись', url: '' },
+    { id: 'v4', name: 'Метта (доброта)', mins: 10, text: 'Повторяй про себя: «Пусть я буду счастлива, здорова, спокойна»\nЗатем — для близкого человека\nЗатем — для нейтрального человека и для всех', url: '' },
+    { id: 'v5', name: 'Осознанная ходьба', mins: 10, text: 'Иди медленно\nЗамечай каждый шаг: подъём, перенос, опускание стопы', url: '' },
+  ],
+});
+Object.assign(H_TEMPLATES.find(t => t.name === 'Тренировка'), {
+  mins: 45,
+  variants: [
+    { id: 'v1', name: 'Ноги и ягодицы', mins: 45, text: '', url: '' },
+    { id: 'v2', name: 'Верх тела', mins: 45, text: '', url: '' },
+    { id: 'v3', name: 'Кардио', mins: 30, text: '', url: '' },
+    { id: 'v4', name: 'Растяжка', mins: 20, text: '', url: '' },
+  ],
+});
+Object.assign(H_TEMPLATES.find(t => t.name === 'Читать'), { mins: 20, content: { text: 'Сейчас читаю: …', steps: [], links: [] } });
+
 /* ================= actions ================= */
 function addPreset() {
   const k = ui.list, T = today();
@@ -2085,7 +2304,7 @@ function flipSub(t, sid, el) {
     setTimeout(() => { toggleTask(t.id, $(`main .task[data-id="${t.id}"]`)); toast('Все подзадачи готовы — задача выполнена', true); }, 250);
   } else setTimeout(render, el ? 180 : 0);
 }
-Object.assign(ACT, HABIT_ACT, PUSH_ACT);
+Object.assign(ACT, HABIT_ACT, PUSH_ACT, PRACTICE_ACT);
 document.addEventListener('input', e => {
   const inp = e.target.closest?.('[data-emoji-in]'); if (!inp || !ui.sheet?.draft) return;
   const g = firstGrapheme(inp.value); if (!g) return;
@@ -2109,7 +2328,7 @@ document.addEventListener('touchend', () => {
   if (!hsw) return; const { c, dx, lock } = hsw; hsw = null; if (lock !== 'x') return;
   ui.swiped = Date.now(); c.style.transition = 'transform .2s'; c.style.transform = ''; c.style.boxShadow = '';
   const id = c.dataset.hid, x = S.habits.find(h => h.id === id), D = ui.hDay || today(); if (!x) return;
-  if (dx > 80) { if (x.type === 'avoid') return; if (!hDone(x, D)) HABIT_ACT.hTap({ dataset: { id } }); else toast('Уже выполнено ✓'); }
+  if (dx > 80) { if (x.type === 'avoid') return; if (!hDone(x, D)) HABIT_ACT.hTap({ dataset: { id }, quick: true }); else toast('Уже выполнено ✓'); }
   else if (dx < -80) { hSet(x, D, hSkip(x, D) ? undefined : 'skip'); render(); toast(hSkip(x, D) ? '⏭ Пропуск — серия не прервётся' : 'Пропуск отменён', true); }
 });
 let sw = null;
