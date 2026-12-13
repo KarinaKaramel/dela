@@ -529,6 +529,7 @@ function persist(noSync) {
   if (typeof stamp === 'function') stamp();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Не удалось сохранить: память заполнена'); }
   if (!noSync && typeof syncSoon === 'function') syncSoon();
+  if (typeof pushSoon === 'function') pushSoon();
 }
 window.addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } });
 
@@ -1078,7 +1079,7 @@ function askNotify() { try { if ('Notification' in window && Notification.permis
 async function notify(title, body) {
   chime(); buzz(); toast(title + (body ? ' — ' + body : ''));
   try {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (!('Notification' in window) || Notification.permission !== 'granted' || (typeof PU !== 'undefined' && PU.on)) return; // при включённом push системное уведомление пришлёт сервер
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) reg.showNotification(title, { body, icon: 'icon-192.png', badge: 'icon-192.png', tag: title });
     else new Notification(title, { body });
@@ -1356,7 +1357,7 @@ function openSettings() {
     <div class="row"><label>Акцент</label><div class="f swatches">${COLORS.slice(0, 8).map(c => `<button class="${s.accent === c ? 'on' : ''}" style="--c:${c}" data-act="setAccent" data-v="${c}"></button>`).join('')}</div></div>
     <div class="row"><label>Цель в день</label><div class="f"><input type="number" min="1" max="50" value="${s.goal}" data-set="goal" ><span class="hint" style="align-self:center">задач</span></div></div>
     <div class="row"><label>Звук</label><div class="f seg"><button class="${s.sound ? 'on' : ''}" data-act="setSound" data-v="1">Вкл</button><button class="${!s.sound ? 'on' : ''}" data-act="setSound" data-v="0">Выкл</button></div></div>
-    <div class="row"><label>Уведомления</label><div class="f">${np === 'granted' ? '<span class="hint" style="align-self:center">✅ Включены (пока приложение открыто)</span>' : np === 'unsupported' ? '<span class="hint">Установи на экран «Домой», чтобы включить</span>' : '<button class="btn sm ghost" data-act="enableNotif">Включить</button>'}</div></div>
+    ${pushSettingsHtml()}
     <div class="actions"><button data-act="export">${I('down')}Экспорт (бэкап)</button><label class="chip" style="padding:9px 12px;border-radius:10px;cursor:pointer;font-size:13.5px">${I('up')}Импорт<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
     ${standalone ? '' : `<div class="panel" style="background:var(--accent-soft);box-shadow:none"><h3>📲 Установить на iPhone</h3><div class="hint">Открой сайт в Safari → кнопка «Поделиться» → «На экран Домой». Приложение будет работать офлайн, как обычное.</div></div>`}
     <div class="actions" style="margin-top:18px"><button class="red" data-act="wipe">${I('trash')}${ui.sheet.confirm ? 'Нажми ещё раз — всё удалится' : 'Удалить все данные'}</button></div>
@@ -1850,6 +1851,87 @@ function habitReminders() {
 }
 setInterval(habitReminders, 20000);
 
+/* ================= Push-напоминания (Cloudflare Worker dela-push) ================= */
+const PUSH_URL = 'https://dela-push.karishechka2000.workers.dev';
+const PUKEY = 'dela.push';
+let PU = (() => { try { return JSON.parse(localStorage.getItem(PUKEY)) || {}; } catch (e) { return {}; } })();
+const puSave = () => { try { localStorage.setItem(PUKEY, JSON.stringify(PU)); } catch (e) { } };
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+
+function pushItems() {
+  const now = Date.now(), T = today(), out = [];
+  const at = (d, t) => new Date(`${d}T${t}`).getTime();
+  for (const t of live()) {
+    if (t.done || !t.due || !t.time || t.due < T || t.due > addD(T, 7)) continue;
+    const a = at(t.due, t.time); if (a <= now) continue;
+    out.push({ at: a, t: '🔔 ' + t.title, b: (t.due === T ? 'Сегодня' : fmtDate(t.due)) + ' в ' + t.time, g: 't:' + t.id });
+  }
+  for (const x of habits()) {
+    if (!x.reminders.length || x.type === 'avoid') continue;
+    for (let i = 0; i < 7; i++) {
+      const d = addD(T, i); if (d < (x.createdAt || d)) continue;
+      if (!hDueOn(x, d) || hDone(x, d) || hSkip(x, d)) continue;
+      for (const tm of x.reminders) {
+        const a = at(d, tm); if (a <= now) continue;
+        out.push({ at: a, t: `${x.emoji} ${x.name}`, b: x.type === 'count' ? `Цель: ${x.target}${unitStr(x)}` + (d === T && hCount(x, d) ? ` · уже ${hCount(x, d)}` : '') : 'Время для привычки', g: 'h:' + x.id + ':' + d });
+      }
+    }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, 400);
+}
+let pushT, pushPending = false;
+function pushSoon() { if (!PU.on) return; pushPending = true; clearTimeout(pushT); pushT = setTimeout(() => pushSync(), 4000); }
+async function pushSync(force, keepalive) {
+  if (!PU.on || !PU.sub) return;
+  const items = pushItems(), hash = JSON.stringify(items.map(i => [i.at, i.t, i.b]));
+  pushPending = false;
+  if (!force && hash === PU.hash && Date.now() - (PU.last || 0) < 12 * 3600e3) return;
+  try {
+    const r = await fetch(PUSH_URL + '/sync', { method: 'POST', keepalive: !!keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: PU.id, sub: PU.sub, items }) });
+    if (r.ok) { PU.hash = hash; PU.last = Date.now(); PU.err = null; puSave(); } else { PU.err = 'HTTP ' + r.status; puSave(); }
+  } catch (e) { PU.err = 'нет сети'; puSave(); }
+}
+async function pushEnable() {
+  if (!pushSupported()) { toast(isIOS && !isStandalone() ? 'Сначала добавь dela на экран «Домой» и открой оттуда' : 'Этот браузер не поддерживает push-уведомления'); return; }
+  let perm;
+  try { perm = await Notification.requestPermission(); } catch (e) { perm = 'denied'; }
+  if (perm !== 'granted') { toast('Уведомления запрещены. Разреши их в настройках iPhone → dela.'); return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await fetch(PUSH_URL + '/vapid').then(r => r.json());
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key) });
+    PU = { on: true, id: PU.id || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), sub: sub.toJSON() };
+    puSave(); await pushSync(true);
+    toast(PU.err ? 'Не удалось связаться с сервером, попробую позже' : '🔔 Напоминания включены на этом устройстве');
+  } catch (e) { toast('Не получилось включить: ' + e.message); }
+  if (ui.sheet?.type === 'settings') openSettings();
+}
+async function pushDisable() {
+  try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); await s?.unsubscribe(); } catch (e) { }
+  try { if (PU.id) await fetch(PUSH_URL + '/unsub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: PU.id }) }); } catch (e) { }
+  PU = { id: PU.id }; puSave(); toast('Напоминания выключены на этом устройстве');
+  if (ui.sheet?.type === 'settings') openSettings();
+}
+async function pushTest() {
+  await pushSync(true);
+  try { const r = await fetch(PUSH_URL + '/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: PU.id }) }); toast(r.ok ? 'Отправила тестовое уведомление 📬' : 'Сервер не смог отправить (' + r.status + ')'); }
+  catch (e) { toast('Нет связи с сервером'); }
+}
+function pushSettingsHtml() {
+  const next = PU.on ? pushItems()[0] : null;
+  let body;
+  if (!pushSupported() || (isIOS && !isStandalone())) body = `<div class="hint">На iPhone push работают только у приложения с экрана «Домой»: Safari → «Поделиться» → «На экран Домой», потом открой dela оттуда и вернись сюда.</div>`;
+  else if (!PU.on) body = `<div class="hint" style="margin-bottom:10px">Напоминания о задачах со временем и о привычках будут приходить, даже когда dela закрыта.</div><button class="btn sm" data-act="pushOn">Включить push-уведомления</button>`;
+  else body = `<div class="hint" style="margin-bottom:10px">✅ Включены на этом устройстве${PU.err ? ' · ⚠️ ' + esc(PU.err) : ''}${next ? `<br>Ближайшее: ${esc(next.t)} — ${fmtDate(ds(new Date(next.at)))} в ${pad(new Date(next.at).getHours())}:${pad(new Date(next.at).getMinutes())}` : '<br>Ближайших напоминаний нет'}</div><div class="actions" style="margin-top:0"><button data-act="pushTest">📬 Проверить</button><button class="red" data-act="pushOff">Выключить</button></div>`;
+  return `<div class="panel" style="margin-top:0;background:var(--surface2);box-shadow:none"><h3>🔔 Напоминания, когда приложение закрыто</h3>${body}</div>`;
+}
+const PUSH_ACT = { pushOn: () => pushEnable(), pushOff: () => pushDisable(), pushTest: () => pushTest() };
+document.addEventListener('visibilitychange', () => { if (document.hidden && pushPending) pushSync(false, true); else if (!document.hidden) pushSoon(); });
+
 /* ================= actions ================= */
 function addPreset() {
   const k = ui.list, T = today();
@@ -1966,7 +2048,7 @@ function flipSub(t, sid, el) {
     setTimeout(() => { toggleTask(t.id, $(`main .task[data-id="${t.id}"]`)); toast('Все подзадачи готовы — задача выполнена', true); }, 250);
   } else setTimeout(render, el ? 180 : 0);
 }
-Object.assign(ACT, HABIT_ACT);
+Object.assign(ACT, HABIT_ACT, PUSH_ACT);
 /* ================= swipe gestures (iPhone) ================= */
 let sw = null;
 document.addEventListener('touchstart', e => {
@@ -2116,6 +2198,7 @@ syncInit();
 render();
 reminderLoop();
 syncStart();
+setTimeout(() => pushSync(), 3000);
 </script>
 </body>
 </html>
